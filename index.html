@@ -26,6 +26,7 @@ button.danger{background:transparent;color:var(--bad);border:1px solid var(--bad
 .tabs button.on,.pills button.on{background:var(--pri);color:#fff;border-color:var(--pri)}
 input,select,textarea{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--br);border-radius:6px;padding:6px 8px;width:100%}
 td input[type=number]{width:68px;padding:4px 6px}
+  td select{width:84px;padding:4px 6px}
 input.wide{min-width:220px}
 label{display:block;margin:10px 0 4px;color:var(--mut);font-size:13px}
 label.chk{display:flex;align-items:center;gap:8px;margin:2px 0;color:var(--tx);font-size:15px}
@@ -204,14 +205,15 @@ function notasHTML() {
   const somaMax = ins.filter(i => !i.bonus).reduce((s, i) => s + Number(i.maximo), 0);
   const aviso = Math.abs(somaMax - 30) > 1e-9 ? `<p class="warn">Atenção: os instrumentos somam ${fmt(somaMax)} pontos (o padrão é 30).</p>` : '';
   return pills() + `<div class="row"><button class="sec" onclick="configInst()">⚙ Instrumentos</button><button class="sec" onclick="exportarCSV('#tbl','notas_${b}bi.csv')">Exportar CSV</button><span class="mut">Nota do bimestre = (soma ÷ 3) + bônus, arredondada de 0,5 em 0,5</span></div>${aviso}
-  <div class="scroll"><table id="tbl"><thead><tr><th>Nº</th><th>Aluno</th>${ins.map(i => `<th>${esc(i.nome)}<br><small>${i.bonus ? 'bônus ' : 'máx '}${fmt(i.maximo)}</small></th>`).join('')}<th>Média</th><th>Arred.</th><th>Recup.</th><th>Final</th><th title="Nota do boletim (aluno que entrou no meio do ano)">Boletim</th></tr></thead><tbody>${al.map(a => linhaNota(a, ins, b)).join('')}</tbody></table></div>
+  <div class="scroll"><table id="tbl"><thead><tr><th>Nº</th><th>Aluno</th>${ins.map(i => `<th>${esc(i.nome)}<br><small>${i.bonus ? 'bônus: 0 / 0,5 / 1,0' : 'máx ' + fmt(i.maximo)}</small></th>`).join('')}<th>Média</th><th>Arred.</th><th>Recup.</th><th>Final</th><th title="Nota do boletim (aluno que entrou no meio do ano)">Boletim</th></tr></thead><tbody>${al.map(a => linhaNota(a, ins, b)).join('')}</tbody></table></div>
   <p class="mut">Boletim: se preencher, esse valor substitui o cálculo (marcado com *). Final abaixo de 6 aparece em vermelho.</p>`;
 }
 function linhaNota(a, ins, b) {
   const ba = S.ba[a.id + '|' + b] || {};
-  return `<tr data-a="${a.id}"><td>${a.numero ?? ''}</td><td class="nm">${esc(a.nome)}</td>${ins.map(i => { const v = S.notas[i.id + '|' + a.id]; return `<td><input type="number" step="0.1" min="0" max="${i.maximo}" value="${v ?? ''}" data-i="${i.id}" data-a="${a.id}" onchange="salvarNota(this)"></td>`; }).join('')}<td class="c-media"></td><td class="c-arr"></td><td><input type="number" step="0.1" min="0" max="10" value="${ba.recuperacao ?? ''}" onchange="salvarBA(this,'${a.id}','recuperacao')"></td><td class="c-fin"></td><td><input type="number" step="0.5" min="0" max="10" value="${ba.nota_manual ?? ''}" onchange="salvarBA(this,'${a.id}','nota_manual')"></td></tr>`;
+  const opcoes = [['', '—'], ['0', '0,0'], ['0.5', '0,5'], ['1', '1,0']];
+  return `<tr data-a="${a.id}"><td>${a.numero ?? ''}</td><td class="nm">${esc(a.nome)}</td>${ins.map(i => { const v = S.notas[i.id + '|' + a.id]; if (i.bonus) return `<td><select data-i="${i.id}" data-a="${a.id}" onchange="salvarNota(this)">${opcoes.map(([o, t]) => `<option value="${o}" ${(v == null ? '' : String(v)) === o ? 'selected' : ''}>${t}</option>`).join('')}</select></td>`; return `<td><input type="number" step="0.1" min="0" max="${i.maximo}" value="${v ?? ''}" data-i="${i.id}" data-a="${a.id}" onchange="salvarNota(this)"></td>`; }).join('')}<td class="c-media"></td><td class="c-arr"></td><td><input type="number" step="0.1" min="0" max="10" value="${ba.recuperacao ?? ''}" onchange="salvarBA(this,'${a.id}','recuperacao')"></td><td class="c-fin"></td><td><input type="number" step="0.5" min="0" max="10" value="${ba.nota_manual ?? ''}" onchange="salvarBA(this,'${a.id}','nota_manual')"></td></tr>`;
 }
-function pintarLinha(id) {
+  function pintarLinha(id) {
   const tr = document.querySelector(`tr[data-a="${id}"]`); if (!tr) return;
   const a = S.alunos.find(x => x.id === id), c = calcBim(a, S.bim);
   tr.querySelector('.c-media').textContent = c.tem && !c.manual ? fmt(c.media) : '';
@@ -404,7 +406,7 @@ H({
   async instPadrao() {
     const b = S.bim;
     if (S.inst.some(i => i.bimestre === b) && !confirm('Já existem instrumentos neste bimestre. Adicionar o padrão da escola mesmo assim?')) return;
-    const base = [['Av. mensal', 5, false], ['Av. bimestral', 10, false], ['Projeto do bimestre', 5, false], ['Terceira nota', 10, false], ['Simulado', 0.5, true]];
+    const base = [['Av. mensal', 5, false], ['Av. bimestral', 10, false], ['Projeto do bimestre', 5, false], ['Terceira nota', 10, false], ['Simulado', 1, true]];
     const novos = await api('instrumentos', { method: 'POST', body: base.map(([nome, maximo, bonus], n) => ({ diario_id: S.d.id, bimestre: b, nome, maximo, bonus, ordem: n + 1 })), prefer: 'return=representation' });
     S.inst.push(...novos); mostrarConfig();
   },
