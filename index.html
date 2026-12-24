@@ -3,6 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2a6df4">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Diário do Professor">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-180.png">
 <title>Diário do Professor</title>
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--tx:#1d2330;--mut:#6b7385;--br:#dfe3ea;--pri:#2a6df4;--ok:#1f9d55;--warn:#c27c00;--bad:#d64545}
@@ -471,6 +478,14 @@ async function carregarBase() {
 }
 
 if (sess) carregarBase().catch(e => { saveSess(null); S.msg = e.message; render(); }); else render();
+</script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./service-worker.js', { scope: './' })
+      .catch(err => console.warn('Não foi possível registrar o service worker:', err));
+  });
+}
 </script>
 </body>
 </html>
