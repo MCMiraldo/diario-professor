@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diário do Professor</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1d2330;--mut:#6b7385;--br:#dfe3ea;--pri:#2a6df4;--ok:#1f9d55;--warn:#c27c00;--bad:#d64545}
+@media (prefers-color-scheme:dark){:root{--bg:#14171d;--card:#1d2129;--tx:#e8ebf1;--mut:#9aa3b5;--br:#2d3340;--pri:#6c9bff;--ok:#43c37a;--warn:#e6a93a;--bad:#ef7070}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 system-ui,Arial,sans-serif;background:var(--bg);color:var(--tx)}
+.top{display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--br)}
+.top b{font-size:17px}
+.wrap{max-width:1100px;margin:0 auto;padding:16px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}
+.sp{flex:1}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.card{background:var(--card);border:1px solid var(--br);border-radius:10px;padding:14px}
+.click{cursor:pointer}.click:hover{border-color:var(--pri)}
+.mut{color:var(--mut)}
+button{font:inherit;background:var(--pri);color:#fff;border:0;border-radius:8px;padding:8px 12px;cursor:pointer}
+button.sec{background:transparent;color:var(--tx);border:1px solid var(--br)}
+button.danger{background:transparent;color:var(--bad);border:1px solid var(--bad)}
+.tabs,.pills{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.tabs button,.pills button{background:transparent;color:var(--tx);border:1px solid var(--br)}
+.tabs button.on,.pills button.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+input,select,textarea{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--br);border-radius:6px;padding:6px 8px;width:100%}
+td input[type=number]{width:68px;padding:4px 6px}
+input.wide{min-width:220px}
+label{display:block;margin:10px 0 4px;color:var(--mut);font-size:13px}
+label.chk{display:flex;align-items:center;gap:8px;margin:2px 0;color:var(--tx);font-size:15px}
+label.chk input{width:auto}
+.scroll{overflow-x:auto;background:var(--card);border:1px solid var(--br);border-radius:10px}
+table{border-collapse:collapse;width:100%}
+th,td{padding:6px 8px;border-bottom:1px solid var(--br);text-align:left;white-space:nowrap}
+th{font-size:13px;color:var(--mut);vertical-align:bottom}
+td.nm{min-width:220px}td.cont{white-space:normal;min-width:200px}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+#modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10;overflow:auto;padding:16px}
+#modal>div{max-width:620px;margin:20px auto;background:var(--card);border-radius:12px;padding:16px}
+.lista{max-height:320px;overflow:auto;border:1px solid var(--br);border-radius:8px;padding:6px 10px}
+.login{max-width:360px;margin:60px auto}
+.inst input.wide{min-width:140px;flex:1}
+small{font-weight:normal}
+</style>
+</head>
+<body>
+<div id="app">Carregando…</div>
+<div id="modal"></div>
+<script>
+const SB_URL = 'https://azwxedhcyvunhbkolusj.supabase.co';
+const KEY = 'sb_publishable_ZtBdn434Xe8kx1vd3PPCvQ_gjVer4mQ';
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = n => (n == null || isNaN(n)) ? '' : String(Math.round(Number(n) * 100) / 100).replace('.', ',');
+const r1 = x => Math.round(x * 10 + 1e-9) / 10;
+const ceil5 = x => Math.ceil(x * 2 - 1e-9) / 2;
+const dataBR = d => d ? d.split('-').reverse().join('/') : '';
+const hoje = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+
+/* ---------- sessão e API ---------- */
+let sess = JSON.parse(localStorage.getItem('diario_sess') || 'null');
+const saveSess = s => { sess = s; if (s) localStorage.setItem('diario_sess', JSON.stringify(s)); else localStorage.removeItem('diario_sess'); };
+
+async function authCall(path, body) {
+  const r = await fetch(SB_URL + '/auth/v1/' + path, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.msg || j.error_description || j.message || 'Erro de login');
+  return j;
+}
+async function refresh() {
+  if (!sess || !sess.refresh_token) return false;
+  try {
+    const j = await authCall('token?grant_type=refresh_token', { refresh_token: sess.refresh_token });
+    saveSess({ access_token: j.access_token, refresh_token: j.refresh_token, email: sess.email });
+    return true;
+  } catch (e) { saveSess(null); return false; }
+}
+async function api(path, o = {}) {
+  const { method = 'GET', body, prefer, retry = true } = o;
+  const h = { apikey: KEY, Authorization: 'Bearer ' + sess.access_token, 'Content-Type': 'application/json' };
+  if (prefer) h.Prefer = prefer;
+  const r = await fetch(SB_URL + '/rest/v1/' + path, { method, headers: h, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401 && retry) {
+    if (await refresh()) return api(path, { ...o, retry: false });
+    throw new Error('Sessão expirada. Entre novamente.');
+  }
+  if (!r.ok) { const t = await r.json().catch(() => ({})); throw new Error(t.message || ('Erro ' + r.status)); }
+  if (r.status === 204) return null;
+  return r.json().catch(() => null);
+}
+async function getAll(path) {
+  let out = [], from = 0;
+  for (;;) {
+    const rows = await api(path + (path.includes('?') ? '&' : '?') + 'limit=1000&offset=' + from);
+    out = out.concat(rows || []);
+    if (!rows || rows.length < 1000) break;
+    from += 1000;
+  }
+  return out;
+}
+
+/* ---------- estado ---------- */
+const S = { turmas: [], alunos: [], diarios: [], view: 'home', d: null, tab: 'notas', bim: 1, inst: [], notas: {}, ba: {}, aulas: [], faltas: new Set(), msg: '' };
+const alunosT = () => S.alunos.filter(a => a.turma_id === S.d.turma_id).sort((a, b) => ((a.numero ?? 9999) - (b.numero ?? 9999)) || a.nome.localeCompare(b.nome, 'pt-BR'));
+
+/* ---------- cálculos ---------- */
+function calcBim(a, b) {
+  const ba = S.ba[a.id + '|' + b] || {};
+  if (ba.nota_manual != null) return { tem: true, manual: true, final: Number(ba.nota_manual) };
+  let soma = 0, bonus = 0, tem = false;
+  for (const i of S.inst.filter(i => i.bimestre === b)) {
+    const v = S.notas[i.id + '|' + a.id];
+    if (v != null) { tem = true; if (i.bonus) bonus += v; else soma += v; }
+  }
+  if (!tem) return { tem: false, final: 0 };
+  const media = r1(soma / 3 + bonus), arr = ceil5(media);
+  let final = arr;
+  if (ba.recuperacao != null) { const m = (arr + Number(ba.recuperacao)) / 2; if (m > arr) final = ceil5(m); }
+  return { tem: true, soma, media, arr, final };
+}
+function calcAnual(a) {
+  const fin = [1, 2, 3, 4].map(b => calcBim(a, b));
+  const lanc = fin.filter(f => f.tem);
+  const soma = lanc.reduce((s, f) => s + f.final, 0);
+  const media = lanc.length ? soma / lanc.length : 0;
+  return { fin, soma, n: lanc.length, media, arr: ceil5(media), completo: lanc.length === 4, falta: Math.max(0, 24 - soma) };
+}
+const totalAulas = b => S.aulas.filter(x => b == null || x.bimestre === b).reduce((s, x) => s + x.qtd, 0);
+const baseAulas = () => S.d.aulas_ano || totalAulas();
+const limiteFaltas = () => Math.floor(0.25 * baseAulas() + 1e-9);
+const extras = (a, b) => (S.ba[a.id + '|' + b] || {}).faltas_extra || 0;
+function faltasReg(a, b) {
+  let f = 0;
+  for (const au of S.aulas) if ((b == null || au.bimestre === b) && S.faltas.has(au.id + '|' + a.id)) f += au.qtd;
+  return f;
+}
+function faltasTot(a, b) {
+  if (b != null) return faltasReg(a, b) + extras(a, b);
+  return faltasReg(a, null) + [1, 2, 3, 4].reduce((s, x) => s + extras(a, x), 0);
+}
+function statusFalta(tot) {
+  if (!baseAulas()) return '';
+  const lim = limiteFaltas();
+  if (tot > lim) return '<span class="bad">Estourou</span>';
+  if (lim > 0 && tot >= 0.8 * lim) return '<span class="warn">Atenção</span>';
+  return '<span class="ok">OK</span>';
+}
+
+/* ---------- utilitários de tela ---------- */
+function H(o) { for (const k in o) window[k] = async (...a) => { try { return await o[k](...a); } catch (e) { alert('Erro: ' + e.message); } }; }
+function abrirModal(h) { const m = $('#modal'); m.innerHTML = '<div>' + h + '</div>'; m.style.display = 'block'; }
+function closeModal() { $('#modal').style.display = 'none'; }
+function pills() {
+  const lbl = S.tab === 'notas' ? 'Média final' : 'Resumo do ano';
+  return '<div class="pills">' + [1, 2, 3, 4, 'F'].map(b => `<button class="${S.bim === b ? 'on' : ''}" onclick="setBim('${b}')">${b === 'F' ? lbl : b + 'º bi'}</button>`).join('') + '</div>';
+}
+function topo() {
+  return `<div class="top"><b>Diário do Professor</b><span class="sp"></span><span class="mut">${esc(sess.email || '')}</span><button class="sec" onclick="sair()">Sair</button></div>`;
+}
+
+/* ---------- telas ---------- */
+function render() {
+  const app = $('#app');
+  if (!sess) { app.innerHTML = loginHTML(); return; }
+  app.innerHTML = S.view === 'home' ? homeHTML() : diarioHTML();
+  posRender();
+}
+function posRender() {
+  if (S.view === 'diario' && S.tab === 'notas' && typeof S.bim === 'number')
+    document.querySelectorAll('tr[data-a]').forEach(tr => pintarLinha(tr.dataset.a));
+}
+function loginHTML() {
+  return `<div class="login card"><h2>Diário do Professor</h2>
+  <label>E-mail</label><input id="email" type="email" autocomplete="username">
+  <label>Senha</label><input id="senha" type="password" autocomplete="current-password">
+  <p class="bad">${esc(S.msg)}</p>
+  <div class="row"><button onclick="entrar(false)">Entrar</button><button class="sec" onclick="entrar(true)">Criar conta</button></div>
+  <p class="mut">Cada professor vê somente as próprias turmas.</p></div>`;
+}
+function homeHTML() {
+  const itens = S.diarios.map(d => ({ d, t: S.turmas.find(t => t.id === d.turma_id) })).filter(x => x.t)
+    .sort((a, b) => (a.t.nome + a.d.disciplina).localeCompare(b.t.nome + b.d.disciplina, 'pt-BR', { numeric: true }));
+  return `${topo()}<div class="wrap">
+  <div class="row"><h2>Meus diários</h2><span class="sp"></span><button class="sec" onclick="novaTurma()">+ Turma</button><button onclick="novoDiario()">+ Diário</button></div>
+  ${itens.length ? `<div class="grid">${itens.map(x => `<div class="card click" onclick="abrirDiario('${x.d.id}')"><b>${esc(x.t.nome)}</b><div class="mut">${esc(x.d.disciplina)} · ${S.alunos.filter(a => a.turma_id === x.t.id).length} alunos</div></div>`).join('')}</div>` : '<p class="mut">Nada por aqui ainda. Crie uma turma e depois um diário (turma + disciplina).</p>'}
+  <h3>Turmas</h3>
+  ${S.turmas.map(t => `<div class="row"><span>${esc(t.nome)} <span class="mut">(${S.alunos.filter(a => a.turma_id === t.id).length} alunos)</span></span><span class="sp"></span><button class="danger" onclick="excluirTurma('${t.id}')">Excluir</button></div>`).join('') || '<p class="mut">Nenhuma turma.</p>'}
+  </div>`;
+}
+function diarioHTML() {
+  const t = S.turmas.find(x => x.id === S.d.turma_id);
+  const tabs = [['notas', 'Notas'], ['chamada', 'Chamada'], ['alunos', 'Alunos'], ['ajustes', 'Ajustes']];
+  return `${topo()}<div class="wrap"><div class="row"><button class="sec" onclick="voltar()">← Diários</button><h2>${esc(t.nome)} · ${esc(S.d.disciplina)}</h2></div>
+  <div class="tabs">${tabs.map(([k, n]) => `<button class="${S.tab === k ? 'on' : ''}" onclick="setTab('${k}')">${n}</button>`).join('')}</div>
+  ${S.tab === 'notas' ? notasHTML() : S.tab === 'chamada' ? chamadaHTML() : S.tab === 'alunos' ? alunosHTML() : ajustesHTML()}</div>`;
+}
+
+/* ----- Notas ----- */
+function notasHTML() {
+  if (S.bim === 'F') return pills() + finalHTML();
+  const b = S.bim, ins = S.inst.filter(i => i.bimestre === b), al = alunosT();
+  if (!ins.length) return pills() + '<p class="mut">Este bimestre ainda não tem instrumentos avaliativos.</p><button onclick="configInst()">Configurar instrumentos</button>';
+  const somaMax = ins.filter(i => !i.bonus).reduce((s, i) => s + Number(i.maximo), 0);
+  const aviso = Math.abs(somaMax - 30) > 1e-9 ? `<p class="warn">Atenção: os instrumentos somam ${fmt(somaMax)} pontos (o padrão é 30).</p>` : '';
+  return pills() + `<div class="row"><button class="sec" onclick="configInst()">⚙ Instrumentos</button><button class="sec" onclick="exportarCSV('#tbl','notas_${b}bi.csv')">Exportar CSV</button><span class="mut">Nota do bimestre = (soma ÷ 3) + bônus, arredondada de 0,5 em 0,5</span></div>${aviso}
+  <div class="scroll"><table id="tbl"><thead><tr><th>Nº</th><th>Aluno</th>${ins.map(i => `<th>${esc(i.nome)}<br><small>${i.bonus ? 'bônus ' : 'máx '}${fmt(i.maximo)}</small></th>`).join('')}<th>Média</th><th>Arred.</th><th>Recup.</th><th>Final</th><th title="Nota do boletim (aluno que entrou no meio do ano)">Boletim</th></tr></thead><tbody>${al.map(a => linhaNota(a, ins, b)).join('')}</tbody></table></div>
+  <p class="mut">Boletim: se preencher, esse valor substitui o cálculo (marcado com *). Final abaixo de 6 aparece em vermelho.</p>`;
+}
+function linhaNota(a, ins, b) {
+  const ba = S.ba[a.id + '|' + b] || {};
+  return `<tr data-a="${a.id}"><td>${a.numero ?? ''}</td><td class="nm">${esc(a.nome)}</td>${ins.map(i => { const v = S.notas[i.id + '|' + a.id]; return `<td><input type="number" step="0.1" min="0" max="${i.maximo}" value="${v ?? ''}" data-i="${i.id}" data-a="${a.id}" onchange="salvarNota(this)"></td>`; }).join('')}<td class="c-media"></td><td class="c-arr"></td><td><input type="number" step="0.1" min="0" max="10" value="${ba.recuperacao ?? ''}" onchange="salvarBA(this,'${a.id}','recuperacao')"></td><td class="c-fin"></td><td><input type="number" step="0.5" min="0" max="10" value="${ba.nota_manual ?? ''}" onchange="salvarBA(this,'${a.id}','nota_manual')"></td></tr>`;
+}
+function pintarLinha(id) {
+  const tr = document.querySelector(`tr[data-a="${id}"]`); if (!tr) return;
+  const a = S.alunos.find(x => x.id === id), c = calcBim(a, S.bim);
+  tr.querySelector('.c-media').textContent = c.tem && !c.manual ? fmt(c.media) : '';
+  tr.querySelector('.c-arr').textContent = c.tem && !c.manual ? fmt(c.arr) : '';
+  const f = tr.querySelector('.c-fin');
+  f.textContent = c.tem ? fmt(c.final) + (c.manual ? ' *' : '') : '';
+  f.className = 'c-fin ' + (c.tem ? (c.final < 6 ? 'bad' : 'ok') : '');
+}
+function finalHTML() {
+  const al = alunosT();
+  return `<div class="row"><button class="sec" onclick="exportarCSV('#tbl','media_final.csv')">Exportar CSV</button><span class="mut">Média anual = média dos bimestres, arredondada de 0,5 em 0,5. Aprovação: média ≥ 6 (24 pontos).</span></div>
+  <div class="scroll"><table id="tbl"><thead><tr><th>Nº</th><th>Aluno</th><th>1º bi</th><th>2º bi</th><th>3º bi</th><th>4º bi</th><th>Soma</th><th>Média</th><th>Arred.</th><th>Situação</th></tr></thead><tbody>
+  ${al.map(a => {
+    const x = calcAnual(a);
+    const sit = x.completo ? (x.arr >= 6 ? '<span class="ok">Aprovado</span>' : '<span class="bad">Abaixo da média</span>') : (x.n ? `Em andamento · faltam ${fmt(x.falta)} pts para 24` : '');
+    return `<tr><td>${a.numero ?? ''}</td><td class="nm">${esc(a.nome)}</td>${x.fin.map(f => `<td class="${f.tem && f.final < 6 ? 'bad' : ''}">${f.tem ? fmt(f.final) + (f.manual ? ' *' : '') : ''}</td>`).join('')}<td>${x.n ? fmt(x.soma) : ''}</td><td>${x.n ? fmt(x.media) : ''}</td><td>${x.n ? fmt(x.arr) : ''}</td><td>${sit}</td></tr>`;
+  }).join('')}</tbody></table></div>`;
+}
+
+/* ----- Chamada ----- */
+function chamadaHTML() {
+  if (S.bim === 'F') return pills() + resumoFaltasHTML();
+  const b = S.bim, aulas = S.aulas.filter(x => x.bimestre === b).sort((x, y) => y.data.localeCompare(x.data)), al = alunosT();
+  const nF = id => al.filter(a => S.faltas.has(id + '|' + a.id)).length;
+  return pills() + `<div class="row"><button onclick="editarAula()">+ Registrar aula</button><span class="mut">Aulas no bimestre: ${totalAulas(b)} · no ano: ${totalAulas()} · limite de faltas (25%): ${baseAulas() ? limiteFaltas() : '—'}</span></div>
+  <div class="scroll"><table><thead><tr><th>Data</th><th>Aulas</th><th>Conteúdo ministrado</th><th>Faltas</th><th></th></tr></thead><tbody>
+  ${aulas.map(au => `<tr><td>${dataBR(au.data)}</td><td>${au.qtd}</td><td class="cont">${esc(au.conteudo || '')}</td><td>${nF(au.id)}</td><td><button class="sec" onclick="editarAula('${au.id}')">Editar</button></td></tr>`).join('') || '<tr><td colspan="5" class="mut">Nenhuma aula registrada neste bimestre.</td></tr>'}</tbody></table></div>
+  <h3>Faltas no ${b}º bimestre</h3>
+  <div class="row"><button class="sec" onclick="exportarCSV('#tf','faltas_${b}bi.csv')">Exportar CSV</button><span class="mut">"Extras" = faltas sem aula registrada (ex.: aluno que entrou depois).</span></div>
+  <div class="scroll"><table id="tf"><thead><tr><th>Nº</th><th>Aluno</th><th>Faltas</th><th>Extras</th><th>Total no ano</th><th>% do ano</th><th>Situação</th></tr></thead><tbody>
+  ${al.map(a => { const tot = faltasTot(a, null), ta = totalAulas(); return `<tr><td>${a.numero ?? ''}</td><td class="nm">${esc(a.nome)}</td><td>${faltasReg(a, b)}</td><td><input type="number" min="0" step="1" value="${extras(a, b) || ''}" onchange="salvarExtra(this,'${a.id}')"></td><td>${tot}</td><td>${ta ? fmt(100 * tot / ta) + '%' : ''}</td><td>${statusFalta(tot)}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
+function resumoFaltasHTML() {
+  const al = alunosT(), ta = totalAulas();
+  return `<div class="row"><button class="sec" onclick="exportarCSV('#tf','faltas_ano.csv')">Exportar CSV</button><span class="mut">Aulas no ano: ${ta} · limite de faltas (25%): ${baseAulas() ? limiteFaltas() : '—'}</span></div>
+  <div class="scroll"><table id="tf"><thead><tr><th>Nº</th><th>Aluno</th><th>1º bi</th><th>2º bi</th><th>3º bi</th><th>4º bi</th><th>Total</th><th>%</th><th>Situação</th></tr></thead><tbody>
+  ${al.map(a => { const tot = faltasTot(a, null); return `<tr><td>${a.numero ?? ''}</td><td class="nm">${esc(a.nome)}</td>${[1, 2, 3, 4].map(b => `<td>${faltasTot(a, b)}</td>`).join('')}<td>${tot}</td><td>${ta ? fmt(100 * tot / ta) + '%' : ''}</td><td>${statusFalta(tot)}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
+function mostrarAula(id) {
+  const au = id ? S.aulas.find(x => x.id === id) : null, al = alunosT();
+  abrirModal(`<h3>${au ? 'Editar aula' : 'Registrar aula'} · ${S.bim}º bimestre</h3>
+  <div class="row"><div><label>Data</label><input type="date" id="a_data" value="${au ? au.data : hoje()}"></div><div><label>Nº de aulas no dia</label><select id="a_qtd">${[1, 2, 3, 4].map(n => `<option ${au && au.qtd === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
+  <label>Conteúdo ministrado</label><textarea id="a_cont" rows="3">${esc(au ? au.conteudo || '' : '')}</textarea>
+  <label>Marque quem faltou</label>
+  <div class="lista">${al.map(a => `<label class="chk"><input type="checkbox" class="falt" value="${a.id}" ${au && S.faltas.has(au.id + '|' + a.id) ? 'checked' : ''}> ${a.numero ?? ''} ${esc(a.nome)}</label>`).join('')}</div>
+  <div class="row">${au ? `<button class="danger" onclick="excluirAula('${au.id}')">Excluir</button>` : ''}<span class="sp"></span><button class="sec" onclick="fecharModal()">Cancelar</button><button onclick="salvarAula('${au ? au.id : ''}')">Salvar</button></div>`);
+}
+
+/* ----- Alunos e Ajustes ----- */
+function alunosHTML() {
+  const al = alunosT();
+  return `<p class="mut">Mudanças aqui valem para todos os diários desta turma.</p>
+  <div class="scroll"><table><thead><tr><th>Nº</th><th>Nome</th><th></th></tr></thead><tbody>
+  ${al.map(a => `<tr><td><input type="number" value="${a.numero ?? ''}" onchange="editarAluno('${a.id}','numero',this.value)"></td><td><input class="wide" value="${esc(a.nome)}" onchange="editarAluno('${a.id}','nome',this.value)"></td><td><button class="danger" onclick="excluirAluno('${a.id}')">Remover</button></td></tr>`).join('')}</tbody></table></div>
+  <h3>Adicionar alunos</h3><textarea id="novos" rows="5" placeholder="Um nome por linha"></textarea><div class="row"><button onclick="adicionarAlunos()">Adicionar</button></div>`;
+}
+function ajustesHTML() {
+  return `<label>Disciplina</label><input id="aj_disc" value="${esc(S.d.disciplina)}">
+  <label>Total de aulas previstas no ano (opcional)</label><input id="aj_aulas" type="number" min="0" value="${S.d.aulas_ano ?? ''}">
+  <p class="mut">Se preencher, o limite de faltas (25%) usa esse total. Se deixar vazio, usa as aulas já registradas.</p>
+  <div class="row"><button onclick="salvarAjustes()">Salvar</button><span class="sp"></span><button class="danger" onclick="excluirDiario()">Excluir este diário</button></div>`;
+}
+
+/* ---------- ações ---------- */
+H({
+  async entrar(criar) {
+    const email = $('#email').value.trim(), password = $('#senha').value;
+    S.msg = '';
+    try {
+      const j = criar ? await authCall('signup', { email, password }) : await authCall('token?grant_type=password', { email, password });
+      if (!j.access_token) { S.msg = 'Conta criada. Confirme pelo e-mail e depois entre.'; render(); return; }
+      saveSess({ access_token: j.access_token, refresh_token: j.refresh_token, email });
+      await carregarBase();
+    } catch (e) { S.msg = e.message; render(); }
+  },
+  async sair() { saveSess(null); S.view = 'home'; render(); },
+  async voltar() { S.view = 'home'; render(); },
+  async setTab(t) { S.tab = t; if (t === 'chamada' && S.bim === 'F') S.bim = 1; render(); },
+  async setBim(b) { S.bim = b === 'F' ? 'F' : +b; render(); },
+  async abrirDiario(id) {
+    S.d = S.diarios.find(x => x.id === id); S.view = 'diario'; S.tab = 'notas'; S.bim = 1;
+    $('#app').innerHTML = '<div class="wrap">Carregando…</div>';
+    await recarregarDiario(); render();
+  },
+  async novaTurma() {
+    abrirModal(`<h3>Nova turma</h3><label>Nome da turma</label><input id="m_nome" placeholder="Ex.: 8º A"><label>Alunos (um nome por linha, opcional)</label><textarea id="m_alunos" rows="8"></textarea><div class="row"><span class="sp"></span><button class="sec" onclick="fecharModal()">Cancelar</button><button onclick="criarTurma()">Criar</button></div>`);
+  },
+  async criarTurma() {
+    const nome = $('#m_nome').value.trim(); if (!nome) return alert('Dê um nome para a turma.');
+    const [t] = await api('turmas', { method: 'POST', body: { nome }, prefer: 'return=representation' });
+    S.turmas.push(t); await addAlunos(t.id, $('#m_alunos').value); closeModal(); render();
+  },
+  async novoDiario() {
+    if (!S.turmas.length) return alert('Crie uma turma primeiro.');
+    abrirModal(`<h3>Novo diário</h3><label>Turma</label><select id="m_turma">${S.turmas.map(t => `<option value="${t.id}">${esc(t.nome)}</option>`).join('')}</select><label>Disciplina</label><input id="m_disc" placeholder="Ex.: Ciências"><label>Total de aulas previstas no ano (opcional)</label><input id="m_aulas" type="number" min="0"><div class="row"><span class="sp"></span><button class="sec" onclick="fecharModal()">Cancelar</button><button onclick="criarDiario()">Criar</button></div>`);
+  },
+  async criarDiario() {
+    const disciplina = $('#m_disc').value.trim(); if (!disciplina) return alert('Informe a disciplina.');
+    const aulas_ano = $('#m_aulas').value === '' ? null : +$('#m_aulas').value;
+    const [d] = await api('diarios', { method: 'POST', body: { turma_id: $('#m_turma').value, disciplina, aulas_ano }, prefer: 'return=representation' });
+    S.diarios.push(d); closeModal(); render();
+  },
+  async excluirTurma(id) {
+    if (!confirm('Excluir a turma, seus alunos, diários, notas e faltas? Não dá pra desfazer.')) return;
+    await api(`turmas?id=eq.${id}`, { method: 'DELETE' });
+    S.turmas = S.turmas.filter(t => t.id !== id); S.alunos = S.alunos.filter(a => a.turma_id !== id); S.diarios = S.diarios.filter(d => d.turma_id !== id); render();
+  },
+  async excluirDiario() {
+    if (!confirm('Excluir este diário com todas as notas e a chamada? Não dá pra desfazer.')) return;
+    await api(`diarios?id=eq.${S.d.id}`, { method: 'DELETE' });
+    S.diarios = S.diarios.filter(d => d.id !== S.d.id); S.view = 'home'; render();
+  },
+  async salvarAjustes() {
+    const disciplina = $('#aj_disc').value.trim(); if (!disciplina) return alert('Informe a disciplina.');
+    const aulas_ano = $('#aj_aulas').value === '' ? null : +$('#aj_aulas').value;
+    await api(`diarios?id=eq.${S.d.id}`, { method: 'PATCH', body: { disciplina, aulas_ano } });
+    S.d.disciplina = disciplina; S.d.aulas_ano = aulas_ano; render();
+  },
+  async salvarNota(el) {
+    const k = el.dataset.i + '|' + el.dataset.a, v = el.value === '' ? null : Number(el.value), max = Number(el.max);
+    if (v !== null && (v < 0 || v > max)) { alert('A nota deve ficar entre 0 e ' + fmt(max) + '.'); el.value = S.notas[k] ?? ''; return; }
+    await api('notas?on_conflict=instrumento_id,aluno_id', { method: 'POST', body: { instrumento_id: el.dataset.i, aluno_id: el.dataset.a, valor: v }, prefer: 'resolution=merge-duplicates' });
+    S.notas[k] = v; pintarLinha(el.dataset.a);
+  },
+  async salvarBA(el, aId, campo) {
+    const v = el.value === '' ? null : Number(el.value), b = S.bim, k = aId + '|' + b;
+    await api('bimestre_aluno?on_conflict=diario_id,aluno_id,bimestre', { method: 'POST', body: { diario_id: S.d.id, aluno_id: aId, bimestre: b, [campo]: v }, prefer: 'resolution=merge-duplicates' });
+    S.ba[k] = { ...(S.ba[k] || {}), [campo]: v }; pintarLinha(aId);
+  },
+  async salvarExtra(el, aId) {
+    const v = el.value === '' ? 0 : Math.max(0, Math.round(Number(el.value))), b = S.bim, k = aId + '|' + b;
+    await api('bimestre_aluno?on_conflict=diario_id,aluno_id,bimestre', { method: 'POST', body: { diario_id: S.d.id, aluno_id: aId, bimestre: b, faltas_extra: v }, prefer: 'resolution=merge-duplicates' });
+    S.ba[k] = { ...(S.ba[k] || {}), faltas_extra: v }; render();
+  },
+  async editarAula(id) { mostrarAula(id); },
+  async salvarAula(id) {
+    const data = $('#a_data').value, qtd = +$('#a_qtd').value, conteudo = $('#a_cont').value.trim() || null;
+    if (!data) return alert('Informe a data.');
+    let au;
+    if (id) {
+      [au] = await api(`aulas?id=eq.${id}`, { method: 'PATCH', body: { data, qtd, conteudo }, prefer: 'return=representation' });
+      S.aulas = S.aulas.map(x => x.id === id ? au : x);
+      await api(`faltas?aula_id=eq.${id}`, { method: 'DELETE' });
+      [...S.faltas].filter(k => k.startsWith(id + '|')).forEach(k => S.faltas.delete(k));
+    } else {
+      [au] = await api('aulas', { method: 'POST', body: { diario_id: S.d.id, bimestre: S.bim, data, qtd, conteudo }, prefer: 'return=representation' });
+      S.aulas.push(au);
+    }
+    const ids = [...document.querySelectorAll('.falt:checked')].map(c => c.value);
+    if (ids.length) { await api('faltas', { method: 'POST', body: ids.map(aluno_id => ({ aula_id: au.id, aluno_id })) }); ids.forEach(i => S.faltas.add(au.id + '|' + i)); }
+    closeModal(); render();
+  },
+  async excluirAula(id) {
+    if (!confirm('Excluir esta aula e as faltas dela?')) return;
+    await api(`aulas?id=eq.${id}`, { method: 'DELETE' });
+    S.aulas = S.aulas.filter(x => x.id !== id); [...S.faltas].filter(k => k.startsWith(id + '|')).forEach(k => S.faltas.delete(k));
+    closeModal(); render();
+  },
+  async editarAluno(id, campo, valor) {
+    const v = campo === 'numero' ? (valor === '' ? null : +valor) : valor.trim();
+    if (campo === 'nome' && !v) return alert('O nome não pode ficar vazio.');
+    await api(`alunos?id=eq.${id}`, { method: 'PATCH', body: { [campo]: v } });
+    S.alunos.find(a => a.id === id)[campo] = v;
+  },
+  async excluirAluno(id) {
+    const a = S.alunos.find(x => x.id === id);
+    if (!confirm(`Remover ${a.nome}? As notas e faltas dele (nesta turma) serão apagadas.`)) return;
+    await api(`alunos?id=eq.${id}`, { method: 'DELETE' });
+    S.alunos = S.alunos.filter(x => x.id !== id); await recarregarDiario(); render();
+  },
+  async adicionarAlunos() { await addAlunos(S.d.turma_id, $('#novos').value); render(); },
+  async configInst() { mostrarConfig(); },
+  async editarInst(id, campo, valor) {
+    const v = campo === 'nome' ? valor.trim() : campo === 'maximo' ? Number(valor) : valor;
+    if (campo === 'nome' && !v) return alert('O nome não pode ficar vazio.');
+    await api(`instrumentos?id=eq.${id}`, { method: 'PATCH', body: { [campo]: v } });
+    S.inst.find(i => i.id === id)[campo] = v;
+    if (campo !== 'nome') mostrarConfig();
+  },
+  async novoInst() {
+    const ordem = Math.max(0, ...S.inst.filter(i => i.bimestre === S.bim).map(i => i.ordem)) + 1;
+    const [i] = await api('instrumentos', { method: 'POST', body: { diario_id: S.d.id, bimestre: S.bim, nome: 'Novo instrumento', maximo: 5, ordem }, prefer: 'return=representation' });
+    S.inst.push(i); mostrarConfig();
+  },
+  async excluirInst(id) {
+    if (!confirm('Excluir este instrumento? As notas lançadas nele serão apagadas.')) return;
+    await api(`instrumentos?id=eq.${id}`, { method: 'DELETE' });
+    S.inst = S.inst.filter(i => i.id !== id); Object.keys(S.notas).filter(k => k.startsWith(id + '|')).forEach(k => delete S.notas[k]); mostrarConfig();
+  },
+  async instPadrao() {
+    const b = S.bim;
+    if (S.inst.some(i => i.bimestre === b) && !confirm('Já existem instrumentos neste bimestre. Adicionar o padrão da escola mesmo assim?')) return;
+    const base = [['Av. mensal', 5, false], ['Av. bimestral', 10, false], ['Projeto do bimestre', 5, false], ['Terceira nota', 10, false], ['Simulado', 0.5, true]];
+    const novos = await api('instrumentos', { method: 'POST', body: base.map(([nome, maximo, bonus], n) => ({ diario_id: S.d.id, bimestre: b, nome, maximo, bonus, ordem: n + 1 })), prefer: 'return=representation' });
+    S.inst.push(...novos); mostrarConfig();
+  },
+  async copiarInst() {
+    const b = S.bim, orig = S.inst.filter(i => i.bimestre === b - 1);
+    if (!orig.length) return alert('O bimestre anterior não tem instrumentos.');
+    const novos = await api('instrumentos', { method: 'POST', body: orig.map(i => ({ diario_id: S.d.id, bimestre: b, nome: i.nome, maximo: i.maximo, bonus: i.bonus, ordem: i.ordem })), prefer: 'return=representation' });
+    S.inst.push(...novos); mostrarConfig();
+  },
+  async exportarCSV(sel, nome) {
+    const t = $(sel); if (!t) return;
+    const rows = [...t.rows].map(tr => [...tr.cells].map(td => { const i = td.querySelector('input'); return i ? i.value : td.innerText.replace(/\s*\n\s*/g, ' ').trim(); }));
+    const csv = rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(';')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = nome; a.click();
+  },
+  fecharModal() { closeModal(); }
+});
+
+function mostrarConfig() {
+  const b = S.bim, ins = S.inst.filter(i => i.bimestre === b);
+  const soma = ins.filter(i => !i.bonus).reduce((s, i) => s + Number(i.maximo), 0);
+  abrirModal(`<h3>Instrumentos do ${b}º bimestre</h3>
+  <p class="mut">Soma dos valores (sem bônus): <b>${fmt(soma)}</b> de 30. A média é a soma ÷ 3, mais o bônus.</p>
+  ${ins.map(i => `<div class="row inst"><input class="wide" value="${esc(i.nome)}" onchange="editarInst('${i.id}','nome',this.value)"><input type="number" step="0.5" min="0" style="width:80px" value="${i.maximo}" title="Valor máximo" onchange="editarInst('${i.id}','maximo',this.value)"><label class="chk"><input type="checkbox" ${i.bonus ? 'checked' : ''} onchange="editarInst('${i.id}','bonus',this.checked)"> bônus</label><button class="danger" onclick="excluirInst('${i.id}')">✕</button></div>`).join('')}
+  <div class="row"><button class="sec" onclick="novoInst()">+ Instrumento</button><button class="sec" onclick="instPadrao()">Padrão da escola</button>${b > 1 ? `<button class="sec" onclick="copiarInst()">Copiar do ${b - 1}º bi</button>` : ''}</div>
+  <div class="row"><span class="sp"></span><button onclick="fecharModal();render()">Concluir</button></div>`);
+}
+
+async function addAlunos(turmaId, texto) {
+  const nomes = texto.split('\n').map(s => s.trim()).filter(Boolean);
+  if (!nomes.length) return;
+  let n = Math.max(0, ...S.alunos.filter(a => a.turma_id === turmaId).map(a => a.numero || 0));
+  const novos = await api('alunos', { method: 'POST', body: nomes.map(nome => ({ turma_id: turmaId, numero: ++n, nome })), prefer: 'return=representation' });
+  S.alunos.push(...novos);
+}
+async function recarregarDiario() {
+  const d = S.d, alIds = alunosT().map(a => a.id);
+  S.inst = await getAll(`instrumentos?diario_id=eq.${d.id}&select=*&order=ordem.asc,nome.asc`);
+  const [ba, aulas] = await Promise.all([
+    getAll(`bimestre_aluno?diario_id=eq.${d.id}&select=*`),
+    getAll(`aulas?diario_id=eq.${d.id}&select=*&order=data.asc`)
+  ]);
+  S.ba = {}; ba.forEach(x => S.ba[x.aluno_id + '|' + x.bimestre] = x);
+  S.aulas = aulas;
+  S.notas = {};
+  if (S.inst.length) {
+    const rows = await getAll(`notas?instrumento_id=in.(${S.inst.map(i => i.id).join(',')})&select=*`);
+    rows.forEach(n => S.notas[n.instrumento_id + '|' + n.aluno_id] = n.valor == null ? null : Number(n.valor));
+  }
+  S.faltas = new Set();
+  if (aulas.length && alIds.length) {
+    const ids = new Set(aulas.map(a => a.id));
+    const rows = await getAll(`faltas?aluno_id=in.(${alIds.join(',')})&select=aula_id,aluno_id`);
+    rows.forEach(f => { if (ids.has(f.aula_id)) S.faltas.add(f.aula_id + '|' + f.aluno_id); });
+  }
+}
+async function carregarBase() {
+  [S.turmas, S.alunos, S.diarios] = await Promise.all([getAll('turmas?select=*&order=nome.asc'), getAll('alunos?select=*'), getAll('diarios?select=*')]);
+  S.view = 'home'; render();
+}
+
+if (sess) carregarBase().catch(e => { saveSess(null); S.msg = e.message; render(); }); else render();
+</script>
+</body>
+</html>
